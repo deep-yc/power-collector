@@ -44,6 +44,10 @@ Modbus 从站 ──▶ Netty 采集网关 ──┬──▶ TDengine（历史�
 
 ## 快速开始
 
+**Windows 一键启动**：双击 `start.bat`（自动拉起 Docker Desktop、构建 jar、启动容器、打开大屏）。停止用 `stop.bat`。
+
+手动方式：
+
 ```bash
 # 1) 起基础设施（宿主机端口 6380 / 6030 / 6041 / 2404）
 docker-compose up -d tdengine redis
