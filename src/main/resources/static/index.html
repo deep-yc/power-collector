@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>能源设备采集监控平台</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#121b2e; --line:#1e2a44; --text:#dbe4f0; --muted:#7d8aa5;
+    --good:#22c55e; --stale:#eab308; --bad:#ef4444; --accent:#38bdf8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:14px 20px;border-bottom:1px solid var(--line)}
+  h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.5px}
+  .badge{padding:3px 10px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+  .badge.ok{color:var(--good);border-color:#14532d;background:#052e16}
+  .badge.off{color:var(--bad);border-color:#7f1d1d;background:#2a0d0d}
+  .spacer{flex:1}
+  .muted{color:var(--muted);font-size:12px}
+  main{display:grid;grid-template-columns:1fr 340px;gap:16px;padding:16px 20px}
+  .cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;grid-column:1/-1}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;position:relative}
+  .card .k{color:var(--muted);font-size:12px}
+  .card .v{font-size:26px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+  .card .u{font-size:12px;color:var(--muted);margin-left:4px}
+  .card .q{position:absolute;right:10px;top:10px;width:8px;height:8px;border-radius:50%}
+  .q0{background:var(--good)} .q1{background:var(--stale)} .q2{background:var(--bad)}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .panel h2{font-size:13px;margin:0 0 10px;color:var(--muted);font-weight:600;letter-spacing:.5px}
+  #chart{height:320px}
+  .alarm{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .alarm:last-child{border-bottom:0}
+  .dot{width:8px;height:8px;border-radius:50%;margin-top:6px;flex:none}
+  .MAJOR{background:var(--bad)} .WARNING{background:var(--stale)}
+  .alarm .t{font-size:13px}
+  .alarm .s{font-size:11px;color:var(--muted)}
+  .btns{display:flex;flex-wrap:wrap;gap:8px}
+  button{background:#1b2942;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;font-size:12px}
+  button:hover{border-color:var(--accent);color:var(--accent)}
+  button.warn:hover{border-color:var(--bad);color:var(--bad)}
+  .row{grid-column:1/-1;display:grid;grid-template-columns:1fr 340px;gap:16px}
+  @media(max-width:1100px){main{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>能源设备采集监控平台</h1>
+  <span id="conn" class="badge">连接中…</span>
+  <span class="spacer"></span>
+  <span class="muted" id="updated">—</span>
+</header>
+
+<main>
+  <section class="cards" id="cards"></section>
+
+  <section class="panel">
+    <h2>电压趋势（近 30 分钟 / 1 分钟聚合）</h2>
+    <div id="chart"></div>
+  </section>
+
+  <aside class="panel">
+    <h2>活动告警</h2>
+    <div id="alarms"><div class="muted">暂无告警</div></div>
+  </aside>
+
+  <section class="row">
+    <div class="panel">
+      <h2>演示控制</h2>
+      <div class="btns">
+        <button onclick="post('/api/sim/stop')">拔网线（停从站）</button>
+        <button onclick="post('/api/sim/start')">插回从站</button>
+        <button onclick="post('/api/sim/set?addr=0&value=2500')">置 Ua=250V（触发越限）</button>
+        <button onclick="post('/api/sim/set?addr=0&value=1700')">置 Ua=170V（触发欠压）</button>
+        <button onclick="post('/api/sim/auto')">恢复自动刷新</button>
+      </div>
+      <p class="muted" style="margin:10px 0 0">
+        拔网线后所有点应变为 STALE 且不产生告警；置值后持续 3 秒才告警。
+      </p>
+    </div>
+    <div class="panel">
+      <h2>质量码说明</h2>
+      <p class="muted" style="margin:0">
+        <span style="color:var(--good)">● GOOD</span> 可信，参与告警，入 TDengine<br>
+        <span style="color:var(--stale)">● STALE</span> 链路断，最后有效值，不参与告警<br>
+        <span style="color:var(--bad)">● BAD</span> 单点读取失败，标灰
+      </p>
+    </div>
+  </section>
+</main>
+
+<script>
+const chart = echarts.init(document.getElementById('chart'), null, {renderer:'canvas'});
+chart.setOption({
+  backgroundColor:'transparent',
+  grid:{left:48,right:16,top:20,bottom:28},
+  xAxis:{type:'time',axisLine:{lineStyle:{color:'#2a3a5c'}},axisLabel:{color:'#7d8aa5'}},
+  yAxis:{type:'value',scale:true,axisLabel:{color:'#7d8aa5'},splitLine:{lineStyle:{color:'#1a2440'}}},
+  series:[{type:'line',smooth:true,showSymbol:false,data:[],lineStyle:{width:2,color:'#38bdf8'},
+           areaStyle:{color:'rgba(56,189,248,.12)'}}],
+  tooltip:{trigger:'axis'}
+});
+
+const Q = ['GOOD','STALE','BAD'];
+const UNITS = {Ua:'V', Ia:'A', P:'kW', SOC:'%', Breaker1:''};
+const NAMES = {Ua:'A 相电压', Ia:'A 相电流', P:'有功功率', SOC:'电池 SOC', Breaker1:'开关位置'};
+const YX = {'0':'中间','1':'分','2':'合','3':'故障'};
+
+function fmt(r){
+  if(r.code==='Breaker1') return YX[String(Math.round(r.val))] ?? r.val;
+  return (+r.val).toFixed(r.code==='P'?2:1);
+}
+
+async function refreshRealtime(){
+  try{
+    const rs = await (await fetch('/api/realtime')).json();
+    const box = document.getElementById('cards');
+    box.innerHTML = rs.map(r=>`
+      <div class="card">
+        <div class="q q${r.quality}"></div>
+        <div class="k">${NAMES[r.code]||r.code}</div>
+        <div class="v">${fmt(r)}<span class="u">${UNITS[r.code]||''}</span></div>
+        <div class="muted">raw ${r.raw} · ${Q[r.quality]}</div>
+      </div>`).join('');
+  }catch(e){}
+}
+
+async function refreshStatus(){
+  try{
+    const s = await (await fetch('/api/status')).json();
+    const el = document.getElementById('conn');
+    el.className = 'badge ' + (s.connected ? 'ok' : 'off');
+    el.textContent = s.connected ? '采集正常' : '链路断开（STALE）';
+    document.getElementById('updated').textContent = '更新于 ' + new Date().toLocaleTimeString();
+  }catch(e){}
+}
+
+async function refreshAlarms(){
+  try{
+    const d = await (await fetch('/api/alarms?limit=10')).json();
+    const box = document.getElementById('alarms');
+    if(!d.active.length){ box.innerHTML = '<div class="muted">暂无活动告警</div>'; return; }
+    box.innerHTML = d.active.map(a=>`
+      <div class="alarm">
+        <div class="dot ${a.level}"></div>
+        <div>
+          <div class="t">${a.message}</div>
+          <div class="s">${a.code} · ${a.level} · 触发值 ${(+a.trigger_val ?? a.triggerVal).toFixed(1)} · ${new Date(a.startTs).toLocaleTimeString()}</div>
+        </div>
+      </div>`).join('');
+  }catch(e){}
+}
+
+async function refreshTrend(){
+  try{
+    const d = await (await fetch('/api/trend?code=Ua&minutes=30&interval=1m')).json();
+    chart.setOption({series:[{data:d.map(x=>[x.ts, +x.val.toFixed(1)])}]});
+  }catch(e){}
+}
+
+async function post(url){
+  try{ await fetch(url,{method:'POST'}); }catch(e){}
+  setTimeout(tick, 400);
+}
+
+function tick(){
+  refreshRealtime(); refreshStatus(); refreshAlarms(); refreshTrend();
+}
+tick();
+setInterval(refreshRealtime, 1000);
+setInterval(refreshStatus, 1000);
+setInterval(refreshAlarms, 1500);
+setInterval(refreshTrend, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+target/
+data/
+.m2repo/
+app.log
+build.log
+*.iml
+.idea/

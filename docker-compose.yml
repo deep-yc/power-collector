@@ -1,0 +1,42 @@
+# 宿主机端口刻意错开，避开机器上已有的 redis/mysql 容器
+services:
+  tdengine:
+    image: tdengine/tdengine:3.3.6.0
+    container_name: power-tdengine
+    ports:
+      - "6030:6030"   # 原生连接
+      - "6041:6041"   # REST / taosAdapter
+    environment:
+      TAOS_FQDN: power-tdengine
+      TZ: Asia/Shanghai
+    volumes:
+      - td-data:/var/lib/taos
+      - td-log:/var/log/taos
+
+  redis:
+    image: redis:7-alpine
+    container_name: power-redis
+    ports:
+      - "6380:6379"
+    command: ["redis-server", "--appendonly", "no"]
+
+  app:
+    build: .
+    container_name: power-app
+    ports:
+      - "8080:8080"
+      - "2404:2404"   # IEC104 从站
+    environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      TAOS_URL: http://tdengine:6041/rest/sql
+      SIM_PORT: "5020"
+    depends_on:
+      - tdengine
+      - redis
+    volumes:
+      - ./data:/app/data
+
+volumes:
+  td-data:
+  td-log:
