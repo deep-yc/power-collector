@@ -6,7 +6,7 @@
 ![Redis](https://img.shields.io/badge/Redis-7-red)
 ![IEC104](https://img.shields.io/badge/IEC%2060870--5--104-slave-8b5cf6)
 
-> 面向能源电力场景的设备采集监控平台。重点不是功能堆砌，而是解决三类现场问题：
+> 面向能源电力场景的设备采集监控平台。注重于解决三类现场问题：
 > **链路断了怎么办、数据抖了怎么判、几百个测点怎么不把系统压垮。**
 
 ![监控大屏](docs/dashboard.png)
