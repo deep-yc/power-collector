@@ -1,0 +1,52 @@
+server:
+  port: 8080
+
+spring:
+  task:
+    scheduling:
+      pool:
+        size: 4
+  datasource:
+    url: jdbc:h2:file:./data/power;AUTO_SERVER=TRUE;MODE=MySQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6380
+      timeout: 2s
+
+taos:
+  url: http://127.0.0.1:6041/rest/sql
+  user: root
+  password: taosdata
+
+sim:
+  port: 5020
+
+modbus:
+  host: 127.0.0.1
+  port: 5020
+
+poll:
+  interval-ms: 1000
+
+stress:
+  points: 0        # >0 时生成 N 个虚拟测点用于压测
+
+iec104:
+  enabled: true
+  port: 2404
+
+store:
+  h2-enabled: true # 压测时关掉，避免 H2 单条插入成为瓶颈
+
+logging:
+  level:
+    com.cqupt.power: INFO
+    io.netty: WARN

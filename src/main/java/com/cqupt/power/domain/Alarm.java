@@ -1,0 +1,14 @@
+package com.cqupt.power.domain;
+
+public record Alarm(
+        long id,
+        String code,
+        long ruleId,
+        String level,
+        String message,
+        String status,
+        long startTs,
+        Long endTs,
+        double triggerVal,
+        double peakVal) {
+}
