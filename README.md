@@ -66,6 +66,8 @@ java -jar target/power-collector-0.1.0.jar
 docker-compose up -d --build
 ```
 
+单元测试：`mvn -s .mvn/settings.xml test`（JUnit 5 + Mockito，覆盖告警状态机、质量码等纯逻辑）。
+
 ## 接口
 
 | 接口 | 数据来源 | 说明 |
