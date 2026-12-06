@@ -1,5 +1,6 @@
 # power-collector
 
+[![build](https://github.com/deep-yc/power-collector/actions/workflows/build.yml/badge.svg)](https://github.com/deep-yc/power-collector/actions/workflows/build.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3-6DB33F)
 ![TDengine](https://img.shields.io/badge/TDengine-3.3-1f6feb)
