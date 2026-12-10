@@ -41,6 +41,8 @@
   button:hover{border-color:var(--accent);color:var(--accent)}
   button.warn:hover{border-color:var(--bad);color:var(--bad)}
   .row{grid-column:1/-1;display:grid;grid-template-columns:1fr 340px;gap:16px}
+  a.nav{color:var(--muted);font-size:12px;text-decoration:none;border:1px solid var(--line);padding:4px 10px;border-radius:99px}
+  a.nav:hover{color:var(--accent);border-color:var(--accent)}
   @media(max-width:1100px){main{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:1fr}}
 </style>
 </head>
@@ -49,6 +51,7 @@
   <h1>能源设备采集监控平台</h1>
   <span id="conn" class="badge">连接中…</span>
   <span class="spacer"></span>
+  <a class="nav" href="/ems.html">EMS 控制台 →</a>
   <span class="muted" id="updated">—</span>
 </header>
 
@@ -103,12 +106,19 @@ chart.setOption({
 });
 
 const Q = ['GOOD','STALE','BAD'];
-const UNITS = {Ua:'V', Ia:'A', P:'kW', SOC:'%', Breaker1:''};
-const NAMES = {Ua:'A 相电压', Ia:'A 相电流', P:'有功功率', SOC:'电池 SOC', Breaker1:'开关位置'};
+const UNITS = {Ua:'V', Ia:'A', P:'kW', SOC:'%', Breaker1:'', PcsPset:'kW', PcsP:'kW', PcsState:'',
+               PcsFault:'', LoadP:'kW', GridP:'kW', SOH:'%', CellTmax:'℃', CellVmin:'mV', SetP:'kW', SetQ:'kvar', Cmd:''};
+const NAMES = {Ua:'A 相电压', Ia:'A 相电流', P:'有功功率', SOC:'电池 SOC', Breaker1:'开关位置',
+               PcsPset:'PCS 设点回读', PcsP:'PCS 实际功率', PcsState:'PCS 状态', PcsFault:'PCS 故障字',
+               LoadP:'站内负荷', GridP:'并网点功率', SOH:'电池 SOH', CellTmax:'电芯最高温',
+               CellVmin:'单体最低压', SetP:'有功设定', SetQ:'无功设定', Cmd:'运行命令'};
 const YX = {'0':'中间','1':'分','2':'合','3':'故障'};
+const STATE = {'0':'待机','1':'充电','2':'放电','3':'保护'};
 
 function fmt(r){
   if(r.code==='Breaker1') return YX[String(Math.round(r.val))] ?? r.val;
+  if(r.code==='PcsState') return STATE[String(Math.round(r.val))] ?? r.val;
+  if(r.code==='CellTmax') return (+r.val).toFixed(1);
   return (+r.val).toFixed(r.code==='P'?2:1);
 }
 
