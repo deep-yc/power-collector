@@ -13,9 +13,9 @@
 | 维度 | 说明 |
 |---|---|
 | 技术栈 | Java 21 · Spring Boot 3.3 · Netty · TDengine · Redis · H2 · IEC 60870-5-104 |
-| 规模 | 33 个类 / 3197 行 |
-| 验证 | 21 个单元测试 · GitHub Actions 通过 |
-| 实测 | 504 测点稳态 475 点/秒；批量读把 504 个请求降到 7 个；EMS 下发回读 7~13ms |
+| 规模 | 35 个类 / 3483 行 |
+| 验证 | 33 个单元测试 · GitHub Actions 通过 |
+| 实测 | 504 测点稳态 475 点/秒；批量读把 504 个请求降到 7 个；EMS 下发回读 7~13ms；点表导入 12/21 通过、9 条给出拒绝原因 |
 
 ![监控大屏](docs/dashboard.png)
 
@@ -107,6 +107,7 @@ docker-compose up -d --build
 | `POST /api/ems/manual?p=100&q=0&run=true` | Modbus 写 | 手动下发，走同一套护栏与回读，**不是后门** |
 | `GET /api/ems/audit?limit=30` | H2 | 指令审计（含被拒绝的） |
 | `GET /api/ems/series?minutes=5` | 内存环形缓冲 | 功率/SOC 曲线，不依赖 TDengine 也能演示 |
+| `POST /api/points/import?dryRun=true` | 点表 JSON | 导入盲探工具产出的点表，先校验再落库 |
 
 ## 点表
 
@@ -126,6 +127,34 @@ docker-compose up -d --build
 | **SetP / SetQ / Cmd** | **YT** | **HR200~202** | 遥调区：有功设定、无功设定、运行命令，**只由 FC16 整块写** |
 
 工程值 = `k × raw + b`，系数与基准全部放点表，不写死在代码里。
+
+### 从盲探工具导入点表
+
+点表不必手抄：`device-onboard-agent` 盲探一台陌生设备后，会把识别结果导出成
+`*.points.json`，直接 POST 进来即可。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/points/import?dryRun=true' \
+     -H 'Content-Type: application/json' \
+     --data-binary @M2-chint-dtsu666.points.json
+```
+
+两个项目的字段不是天然对齐的，这里就是**唯一的契约点**：
+
+| 差异 | 处理 |
+|---|---|
+| agent 有 `endian`，采集侧固定大端 | 只接受 AB / ABCD；BA、BADC、CDAB 一律拒绝并说明原因 |
+| agent 有 S32，采集侧没实现 | 拒绝，不静默降级 |
+| agent 没有 `qty` | 由类型宽度推：2 字节=1 个寄存器，4 字节=2 个 |
+| agent 的 `scale`/`offset` | 映射到 `scale_k`/`offset_b` |
+
+三条防误伤规则：**编码重复不落库**（同一条 JSON 内）、**同功能码下地址区间重叠不落库**、
+**与已有点位同名但定义不同时默认拒绝**（要覆盖得显式 `replace=true`）——否则导一张新设备
+的点表会顺手把现有点位的地址改掉，采集全乱。
+
+实测（正泰 DTSU666 的 21 个识别点）：**12 个导入成功，9 个被拒**——1 个与已有点位地址重叠、
+2 个与现有点位同名（Ua/Ia）等待人工确认、6 个字节序是 BA。重复导入同一份点表，
+12 个全部落在「不变」，不产生重复行。
 
 ## 质量码
 
