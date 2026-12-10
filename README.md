@@ -29,6 +29,14 @@ Modbus 从站 ──▶ Netty 采集网关 ──┬──▶ TDengine（历史�
                                  └──▶ 告警状态机 ──▶ ECharts 大屏
                                         │
                                         └──▶ IEC 60870-5-104 从站 ──▶ 调度主站
+
+储能 EMS 回路（`/ems.html`）：
+
+  电价表 ──▶ 策略层 ──▶ 控制层 ──▶ Modbus 遥调区 ──▶ PCS ──▶ 电池
+             峰谷套利    护栏校验      FC16 整块写      爬坡     SOC 积分
+             需量控制    回读比对       HR200~202        保护
+                         回滚/闭锁         ▲                    │
+                                           └── 采集网关（1Hz）◀──┘
 ```
 
 四个关键设计：
@@ -46,7 +54,7 @@ Modbus 从站 ──▶ Netty 采集网关 ──┬──▶ TDengine（历史�
 | 优化前（逐点轮询） | 240 点/秒 |
 | 2 倍压力（500ms 周期） | 615 点/秒，开始批量超时 → 容量边界约 600 点/秒 |
 | 断线时 | 全部测点转 STALE，告警**不**误报 |
-| 总召唤 | 4 个浮点遥测 + 1 个双点遥信，7→20→10 时序完整 |
+| 总召唤 | 13 个浮点遥测 + 1 个双点遥信，7→20→10 时序完整 |
 
 > 数据为单机单进程、模拟器与采集同进程的实测值，不是估算。
 
@@ -65,7 +73,8 @@ mvn -s .mvn/settings.xml -Dmaven.repo.local=.m2repo -DskipTests package
 java -jar target/power-collector-0.1.0.jar
 
 # 3) 打开大屏
-#    http://127.0.0.1:8080/
+#    http://127.0.0.1:8080/         采集监控大屏
+#    http://127.0.0.1:8080/ems.html EMS 控制台（策略 / 下发 / 审计）
 ```
 
 一键全栈（含应用容器）：
@@ -90,6 +99,14 @@ docker-compose up -d --build
 | `POST /api/sim/stop`、`/start` | - | 模拟拔网线 / 插回 |
 | `POST /api/sim/set?addr=0&value=2500` | - | 人工置值触发越限 |
 | `POST /api/sim/auto` | - | 恢复随机刷新 |
+| `POST /api/sim/fault?code=1`、`/clear` | - | 注入 / 清除故障字，验证护栏闭锁 |
+| `POST /api/sim/stuck?on=true` | - | 设备假 ACK（写入被吞），验证回读与回滚 |
+| `GET /api/ems/status` | 内存 + 采集 | SOC、功率、时段、收益、上次决策与下发结果 |
+| `POST /api/ems/slot?name=valley\|peak\|flat\|auto` | - | 强制演示时段（不必等真实钟点） |
+| `POST /api/ems/strategy?name=peak_valley\|idle` | - | 策略切换 |
+| `POST /api/ems/manual?p=100&q=0&run=true` | Modbus 写 | 手动下发，走同一套护栏与回读，**不是后门** |
+| `GET /api/ems/audit?limit=30` | H2 | 指令审计（含被拒绝的） |
+| `GET /api/ems/series?minutes=5` | 内存环形缓冲 | 功率/SOC 曲线，不依赖 TDengine 也能演示 |
 
 ## 点表
 
@@ -100,6 +117,13 @@ docker-compose up -d --build
 | P | YC | HR2 | 有功 W（k=0.001） |
 | SOC | YC | HR3 | 电池 SOC |
 | Breaker1 | YX | DI0/DI1 | 双点遥信 |
+| PcsPset | YC | HR100 | PCS 设定值回读（s16，kW，负=充电） |
+| PcsP | YC | HR101 | PCS 实际功率（s16） |
+| PcsState | YC | HR102 | 0 待机 / 1 充电 / 2 放电 / 3 保护 |
+| PcsFault | YC | HR103 | 故障字（bit0 超温、bit1 SOC 高、bit2 SOC 低、bit3 急停） |
+| LoadP / GridP | YC | HR104 / HR105 | 站内负荷 / 并网点功率（s16，正=购电） |
+| SOH / CellTmax / CellVmin | YC | HR106~108 | 电池健康度、电芯最高温（×0.1℃）、单体最低压 |
+| **SetP / SetQ / Cmd** | **YT** | **HR200~202** | 遥调区：有功设定、无功设定、运行命令，**只由 FC16 整块写** |
 
 工程值 = `k × raw + b`，系数与基准全部放点表，不写死在代码里。
 
@@ -133,15 +157,58 @@ docker-compose up -d --build
 | 遥测 | `M_ME_NC_1(13)` 短浮点 |
 | 遥信 | `M_DP_NA_1(3)` 双点，DIQ 低两位 |
 
-IOA 映射：Ua=1、Ia=2、P=3、SOC=4、Breaker1=5。
+IOA 映射：Ua=1、Ia=2、P=3、SOC=4、Breaker1=5，储能站遥测从 6 开始（PcsPset=6 … CellVmin=14）。
+**遥调点（SetP/SetQ/Cmd）不上送**——设定值是"我要它做什么"，不是"它现在是多少"，混进遥测会让调度看到自相矛盾的两个功率。
 
 ```bash
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/iec104_probe.ps1 -Seconds 5
 ```
 
-预期：`U-frame 0x0B` → `TI=100 COT=7` → 4 个 `TI=13 COT=20` + 1 个 `TI=3 COT=20` → `TI=100 COT=10` → 持续 `COT=3`。
+预期：`U-frame 0x0B` → `TI=100 COT=7` → 13 个 `TI=13 COT=20` + 1 个 `TI=3 COT=20` → `TI=100 COT=10` → 持续 `COT=3`。
 
 **未实现**（边界）：k/w 窗口流控、时钟同步、遥控/遥调、分段 ASDU、单点遥信。
+
+## 储能 EMS：策略到执行的三层
+
+![EMS 控制台](docs/ems-console.png)
+
+`/ems.html` 不只是显示，它会真的往 PCS 写遥调值。三层职责严格分开：
+
+| 层 | 代码 | 只负责 | 不负责 |
+|---|---|---|---|
+| 策略层 | `ems/PeakValleyStrategy` | "现在应该出多少功率" | 能不能发、发没发出去 |
+| 控制层 | `control/SetpointGuard` + `ControlChannel` | 能不能发、发完对不对、不对怎么办 | 为什么想发这么多 |
+| 执行层 | `collect/ModbusClient` + `sim/ModbusSimulator` | FC16 整块写、设备侧爬坡与保护 | 经济性 |
+
+### 控制层做的四件事
+
+1. **护栏（能不能发）**：链路 STALE 不发、SOC 质量码非 GOOD 不发、PCS 故障字非零闭锁、SOC 到边界拒绝充/放、单次变化超过 150kW 限幅。
+   限幅和拒绝是两回事：限幅是"能做，但只做这么多"，拒绝是"不能做"。
+2. **整块写（怎么发）**：(有功设定, 无功设定, 运行命令) 用 FC16 一次写进 HR200~202。
+   分三次单写会留下"设点已改、命令未到"的中间态，设备可能按旧设点动作。
+3. **回读比对（发出去没有）**：写成功只代表帧被 ACK，不代表寄存器真的变了。
+   判定标准是"回读值 == 目标值"，不是"写请求没报错"。现场出现过网关吞写、双主站抢写、
+   PCS 在故障态忽略设点，设备照样回正常响应。
+4. **回滚/闭锁（没生效怎么办）**：重试 3 次仍对不上 → 回滚到全 0（待机）→ 闭锁 5 秒，
+   绝不保留一个"可能生效也可能没生效"的设点。每一次结局都进 `control_audit` 表。
+
+### 两层保护，谁优先
+
+设备侧（模拟器）SOC 到 95% 自己把功率降到 0 并置故障字；平台侧护栏看到故障字就闭锁下发。
+**设备侧永远优先，平台护栏只是第二道防线**——这不是冗余，两者失效方向不同：
+设备保护防电池过充过放，平台护栏防"策略在错误状态下乱下令"。
+
+### 实测（模拟器 200kWh / 250kW，时间加速 60×）
+
+| 场景 | 结果 |
+|---|---|
+| 谷段强制充电 | `SetP=-200kW`，1 次回读一致，**13ms**；SOC 62% → 92% 后策略自动改待机 |
+| 峰段放电 | `SetP=+119kW`（按站内负荷顶），并网点 189kW，1 次回读一致 **7ms** |
+| 设备假 ACK（写入被吞） | 重试 3 次后 `ROLLED_BACK`，**396ms** 内识别并回滚到待机 |
+| 注入超温故障字 | 护栏 `REJECTED`："PCS 故障字 0x1 非零，闭锁下发"，审计留痕 |
+| 拔网线（链路断） | 护栏 `REJECTED`："采集链路断开（STALE），指令不下发" |
+
+> 回读、回滚、闭锁三条路径是**故意造故障**测出来的，不是"正常情况能跑"。
 
 ## 压测
 
@@ -156,8 +223,10 @@ curl http://127.0.0.1:8080/api/metrics
 
 ```
 src/main/java/com/cqupt/power/
-├── sim/        Modbus TCP 从站（模拟设备，支持拔网线/置值）
-├── collect/    Netty 客户端、批量采集、质量码、指标
+├── sim/        Modbus TCP 从站（储能站模型：PCS 设点、爬坡、SOC 积分、保护、假 ACK）
+├── collect/    Netty 客户端（读 + FC6/FC16 写）、批量采集、质量码、指标
+├── control/    护栏校验、下发通道（回读/重试/回滚/闭锁）、指令审计
+├── ems/        策略层（峰谷套利 + 需量控制）、调度循环、REST 面
 ├── taos/       TDengine REST 客户端、建表、多表批量写
 ├── cache/      Redis 实时值缓存
 ├── alert/      告警状态机
@@ -166,6 +235,7 @@ src/main/java/com/cqupt/power/
 └── api/        REST 接口
 tools/          IEC104 探测脚本
 docs/           简历 bullet 与面试问答稿
+static/         index.html（采集大屏）+ ems.html（EMS 控制台）
 ```
 
 ## 已知取舍
@@ -176,3 +246,7 @@ docs/           简历 bullet 与面试问答稿
 - 点表变更后要 `prune` Redis，否则实时接口会返回已删除的测点。
 - 调度线程池调成 4：默认单线程时慢速写入会把采集轮询一起拖慢。
 - 大屏 ECharts 走 CDN，离线时图表不显示（卡片和告警仍可用）。
+- **EMS 是规则型策略，不是优化调度**：峰谷套利 + 需量控制都是阈值/时段规则，没有负荷预测、没有优化求解、没有 AGC/AVC 闭环。这是边界，不是藏着没做。
+- 模拟器时间加速 60×（`sim.accel`），否则 200kWh 的站充一次电要演示一小时；真实站不需要这个参数。
+- 单站单 PCS，没有多簇功率分配、没有 BMS 簇级接入（只有 SOH / 单体最高最低值三个点）、没有并网点防逆流模型。
+- 控制回路 1Hz，`apply()` 会阻塞等回读，所以跑在独立线程上——和采集共用调度线程池时，一次 2 秒的重试会让数据刷新周期性卡顿。
