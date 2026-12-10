@@ -28,6 +28,18 @@ taos:
 
 sim:
   port: 5020
+  capacity-kwh: 200   # 站内电池容量，SOC 积分用
+  accel: 60           # 时间加速：1 秒真实时间 = 60 秒站内时间，否则演示一次充电要一小时
+  pmax-kw: 250        # PCS 额定有功
+  slew-kw-per-s: 40   # 设备侧爬坡
+
+ems:
+  pmax-kw: 250        # 平台侧认为的额定功率（护栏限幅用）
+  ramp-kw: 150        # 单次指令最大变化量
+  soc-low: 12         # 禁止放电下限
+  soc-high: 95        # 禁止充电上限
+  deadband-kw: 5      # 目标与回读差异小于这个值不重复下发
+  min-interval-ms: 900
 
 modbus:
   host: 127.0.0.1

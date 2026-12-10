@@ -81,6 +81,9 @@ public class CollectorService {
     private List<Batch> buildBatches(List<Point> all) {
         Map<Integer, List<Point>> byFunc = new LinkedHashMap<>();
         for (Point p : all) {
+            if (p.func() < 1 || p.func() > 4) {
+                continue; // 遥调点（func=16）只写不读，不进采集轮询
+            }
             byFunc.computeIfAbsent(p.func(), k -> new ArrayList<>()).add(p);
         }
         List<Batch> out = new ArrayList<>();
@@ -209,6 +212,23 @@ public class CollectorService {
         latest.put(p.code(), bad);
         cache.put(bad);
         log.debug("point {} marked BAD: {}", p.code(), e.toString());
+    }
+
+    /**
+     * 采集之外的数据注入口：控制通道回读到的遥调值走同一条存储链路，
+     * 这样「设点是什么」和「测点是多少」在大屏、Redis、时序库里是同一套语义。
+     */
+    public void publish(Reading r) {
+        latest.put(r.code(), r);
+        if (h2Enabled) {
+            readingStore.save(r);
+        }
+        taosWriter.enqueue(r);
+        cache.put(r);
+    }
+
+    public Reading reading(String code) {
+        return latest.get(code);
     }
 
     public Collection<Reading> latest() {

@@ -46,3 +46,17 @@ CREATE TABLE IF NOT EXISTS alarm (
   trigger_val DOUBLE,
   peak_val    DOUBLE
 );
+
+-- 指令审计：每一次下发都留痕，含被护栏拒绝的那些
+CREATE TABLE IF NOT EXISTS control_audit (
+  id        BIGINT AUTO_INCREMENT PRIMARY KEY,
+  ts        BIGINT      NOT NULL,
+  source    VARCHAR(16) NOT NULL,        -- strategy / manual
+  target_p  INT         NOT NULL,
+  target_q  INT         NOT NULL,
+  run       INT         NOT NULL,
+  actual_p  INT,
+  result    VARCHAR(16) NOT NULL,        -- VERIFIED / REJECTED / SKIPPED / ROLLED_BACK / FAILED
+  reason    VARCHAR(256),
+  cost_ms   INT
+);

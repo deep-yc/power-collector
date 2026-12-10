@@ -47,6 +47,26 @@ public class SimControlController {
         return Map.of("auto", true);
     }
 
+    /** 注入故障字，验证护栏会不会闭锁下发。code 1=超温 2=SOC 高 4=SOC 低 8=急停。 */
+    @PostMapping("/fault")
+    public Map<String, Object> fault(@RequestParam int code) {
+        simulator.injectFault(code);
+        return Map.of("fault", code);
+    }
+
+    @PostMapping("/clear")
+    public Map<String, Object> clear() {
+        simulator.clearFault();
+        return Map.of("fault", 0);
+    }
+
+    /** 打开后设备假 ACK：写入不生效，用于验证「回读校验 + 回滚」这条路径。 */
+    @PostMapping("/stuck")
+    public Map<String, Object> stuck(@RequestParam boolean on) {
+        simulator.stuckWrite(on);
+        return Map.of("stuck", on);
+    }
+
     @GetMapping("/status")
     public Map<String, Object> status() {
         return Map.of("running", simulator.isRunning());
