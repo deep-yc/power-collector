@@ -170,7 +170,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/iec104_probe.ps1 -Seco
 
 ## 储能 EMS：策略到执行的三层
 
-![EMS 控制台](docs/ems-console.png)
+![EMS 控制台演示](docs/ems-demo.gif)
+
+▶ [完整 42 秒演示（MP4，1 MB）](docs/ems-demo.mp4)
+
+一次录屏里发生的四件事：
+
+| 时间 | 发生什么 |
+|---|---|
+| 00:00 | 谷段 0.30 元 → 充电 −200 kW，SOC 爬升 |
+| 00:13 | 切峰段 1.20 元 → 转放电顶住站内负荷 |
+| 00:26 | 注入超温故障字 → 护栏 `REJECTED`，指令不下发 |
+| 00:32 | 设备假 ACK（回 ACK 但寄存器不变）→ 回读不一致 → `ROLLED_BACK` 并闭锁 5 秒 |
 
 `/ems.html` 不只是显示，它会真的往 PCS 写遥调值。三层职责严格分开：
 
