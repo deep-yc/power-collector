@@ -104,24 +104,68 @@ public class ModbusClient {
     }
 
     public CompletableFuture<Resp> read(int fc, int addr, int qty) {
+        ByteBuf buf = allocPdu(5);
+        buf.writeByte(fc);
+        buf.writeShort(addr);
+        buf.writeShort(qty);
+        return send(buf);
+    }
+
+    /**
+     * 写单个保持寄存器（FC6）。只有下发通道会调用，采集链路永远只会调 read。
+     */
+    public CompletableFuture<Resp> writeSingle(int addr, int value) {
+        ByteBuf buf = allocPdu(5);
+        buf.writeByte(6);
+        buf.writeShort(addr);
+        buf.writeShort(value & 0xFFFF);
+        return send(buf);
+    }
+
+    /**
+     * 写多个保持寄存器（FC16）。PCS 的 (有功设定, 无功设定, 运行命令) 必须一次写进去：
+     * 分三次单写会在中间态留下「设点已改、命令未到」的窗口，设备可能按旧设点动作。
+     */
+    public CompletableFuture<Resp> writeMultiple(int addr, int[] values) {
+        ByteBuf buf = allocPdu(6 + values.length * 2);
+        buf.writeByte(16);
+        buf.writeShort(addr);
+        buf.writeShort(values.length);
+        buf.writeByte(values.length * 2);
+        for (int v : values) {
+            buf.writeShort(v & 0xFFFF);
+        }
+        return send(buf);
+    }
+
+    private ByteBuf allocPdu(int pduLen) {
+        Channel ch = channel;
+        if (ch == null) {
+            throw new IllegalStateException("not connected");
+        }
+        ByteBuf buf = ch.alloc().buffer(pduLen + 7);
+        buf.writeShort(0);          // transaction id，send 里回填
+        buf.writeShort(0);          // protocol id
+        buf.writeShort(pduLen + 1); // length = unitId + PDU
+        buf.writeByte(1);           // unit id
+        return buf;
+    }
+
+    private CompletableFuture<Resp> send(ByteBuf buf) {
         Channel ch = channel;
         if (ch == null || !ch.isActive()) {
             return CompletableFuture.failedFuture(new IOException("not connected"));
         }
         int tid = seq.incrementAndGet() & 0xFFFF;
+        buf.setShort(0, tid);
         CompletableFuture<Resp> future = new CompletableFuture<>();
         pending.put(tid, future);
-
-        ByteBuf buf = ch.alloc().buffer(12);
-        buf.writeShort(tid);
-        buf.writeShort(0);
-        buf.writeShort(6);
-        buf.writeByte(1);
-        buf.writeByte(fc);
-        buf.writeShort(addr);
-        buf.writeShort(qty);
-        ch.writeAndFlush(buf);
-
+        ch.writeAndFlush(buf).addListener(f -> {
+            if (!f.isSuccess()) {
+                pending.remove(tid);
+                future.completeExceptionally(f.cause());
+            }
+        });
         return future.orTimeout(800, TimeUnit.MILLISECONDS)
                 .whenComplete((r, e) -> pending.remove(tid));
     }
@@ -146,6 +190,13 @@ public class ModbusClient {
             if ((fc & 0x80) != 0) {
                 int ex = in.readUnsignedByte();
                 future.completeExceptionally(new IOException("modbus exception " + ex));
+                return;
+            }
+            // 写类响应（FC5/6/15/16）回的是 addr+qty/value，没有 byteCount 字段
+            if (fc == 5 || fc == 6 || fc == 15 || fc == 16) {
+                byte[] rest = new byte[in.readableBytes()];
+                in.readBytes(rest);
+                future.complete(new Resp(fc, rest));
                 return;
             }
             int byteCount = in.readUnsignedByte();

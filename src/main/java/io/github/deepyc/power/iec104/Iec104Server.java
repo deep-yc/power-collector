@@ -133,6 +133,9 @@ public class Iec104Server {
         Map<String, Integer> map = new LinkedHashMap<>();
         int i = 1;
         for (var p : collector.points()) {
+            if (p.func() > 4) {
+                continue; // 遥调点（设定值）是"我要它做什么"，不是"它现在是多少"，不上送调度
+            }
             map.put(p.code(), i++);
         }
         return map;
