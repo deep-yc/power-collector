@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>储能 EMS · 峰谷套利与需量控制</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#121b2e; --line:#1e2a44; --text:#dbe4f0; --muted:#7d8aa5;
+    --good:#22c55e; --warn:#eab308; --bad:#ef4444; --accent:#38bdf8; --violet:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line)}
+  h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
+  a.nav{color:var(--muted);font-size:12px;text-decoration:none;border:1px solid var(--line);padding:4px 10px;border-radius:99px}
+  a.nav:hover{color:var(--accent);border-color:var(--accent)}
+  .badge{padding:3px 10px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+  .badge.ok{color:var(--good);border-color:#14532d;background:#052e16}
+  .badge.off{color:var(--bad);border-color:#7f1d1d;background:#2a0d0d}
+  .spacer{flex:1}
+  .muted{color:var(--muted);font-size:12px}
+  main{padding:16px 20px;display:grid;gap:14px;grid-template-columns:1fr 360px}
+  .cards{grid-column:1/-1;display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+  .card .k{color:var(--muted);font-size:12px}
+  .card .v{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+  .card .u{font-size:12px;color:var(--muted);margin-left:3px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .panel h2{font-size:13px;margin:0 0 10px;color:var(--muted);font-weight:600;letter-spacing:.5px}
+  #chart{height:340px}
+  .slotbar{display:flex;gap:4px;margin-bottom:12px}
+  .slot{flex:1;text-align:center;font-size:11px;padding:5px 2px;border-radius:6px;background:#0e1626;border:1px solid var(--line);color:var(--muted)}
+  .slot.active{color:#0b1220;font-weight:700}
+  .slot.谷{background:#1e3a8a;border-color:#1e40af;color:#bfdbfe}
+  .slot.平{background:#3f3f46;border-color:#52525b;color:#d4d4d8}
+  .slot.峰{background:#7f1d1d;border-color:#991b1b;color:#fecaca}
+  .kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px}
+  .kv:last-child{border-bottom:0}
+  .kv b{font-weight:600;font-variant-numeric:tabular-nums}
+  .decision{border-left:3px solid var(--accent);padding:8px 10px;background:#0e1626;border-radius:6px;margin-top:8px}
+  .decision .a{font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{color:var(--muted);font-weight:500;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:6px 8px;border-bottom:1px dashed var(--line);font-variant-numeric:tabular-nums}
+  .VERIFIED{color:var(--good)} .REJECTED{color:var(--bad)} .SKIPPED{color:var(--muted)}
+  .ROLLED_BACK{color:var(--warn)} .FAILED{color:var(--bad)}
+  .btns{display:flex;flex-wrap:wrap;gap:8px}
+  button{background:#1b2942;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer;font-size:12px}
+  button:hover{border-color:var(--accent);color:var(--accent)}
+  button.danger:hover{border-color:var(--bad);color:var(--bad)}
+  @media(max-width:1180px){main{grid-template-columns:1fr}.cards{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>储能 EMS · 峰谷套利 / 需量控制</h1>
+  <span id="conn" class="badge">连接中…</span>
+  <span id="slotNow" class="badge">—</span>
+  <span class="spacer"></span>
+  <a class="nav" href="/">← 采集监控大屏</a>
+  <span class="muted" id="updated">—</span>
+</header>
+
+<main>
+  <section class="cards">
+    <div class="card"><div class="k">电池 SOC</div><div class="v" id="cSoc">—<span class="u">%</span></div></div>
+    <div class="card"><div class="k">SOH</div><div class="v" id="cSoh">—<span class="u">%</span></div></div>
+    <div class="card"><div class="k">实际功率</div><div class="v" id="cPcs">—<span class="u">kW</span></div></div>
+    <div class="card"><div class="k">设定功率（回读）</div><div class="v" id="cSet">—<span class="u">kW</span></div></div>
+    <div class="card"><div class="k">并网点功率</div><div class="v" id="cGrid">—<span class="u">kW</span></div></div>
+    <div class="card"><div class="k">今日估算收益</div><div class="v" id="cRev">—<span class="u">元</span></div></div>
+  </section>
+
+  <section class="panel">
+    <h2>功率与 SOC（近 5 分钟）</h2>
+    <div id="chart"></div>
+  </section>
+
+  <aside class="panel">
+    <h2>当前决策</h2>
+    <div class="slotbar" id="slotbar"></div>
+    <div class="decision">
+      <div class="a" id="dAction">—</div>
+      <div class="muted" id="dReason">—</div>
+    </div>
+    <div style="margin-top:10px">
+      <div class="kv"><span>目标 / 实际</span><b><span id="kTarget">—</span> / <span id="kActual">—</span> kW</b></div>
+      <div class="kv"><span>充入 / 放出</span><b><span id="kCharge">—</span> / <span id="kDischarge">—</span> kWh</b></div>
+      <div class="kv"><span>需量线</span><b><span id="kDemand">—</span> kW</b></div>
+      <div class="kv"><span>PCS 状态 / 故障字</span><b><span id="kState">—</span> / <span id="kFault">—</span></b></div>
+    </div>
+    <h2 style="margin-top:14px">下发链路</h2>
+    <div class="muted" id="kControl">—</div>
+  </aside>
+
+  <section class="panel" style="grid-column:1/-1">
+    <h2>指令审计（最近 12 条：谁、要什么、实际生效多少、为什么被拦）</h2>
+    <table>
+      <thead><tr><th>时间</th><th>来源</th><th>目标 kW</th><th>回读 kW</th><th>结果</th><th>原因 / 耗时</th></tr></thead>
+      <tbody id="auditBody"><tr><td colspan="6" class="muted">暂无记录</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="panel" style="grid-column:1/-1">
+    <h2>演示控制</h2>
+    <div class="btns">
+      <button onclick="post('/api/ems/slot?name=valley')">强制谷段（充电）</button>
+      <button onclick="post('/api/ems/slot?name=peak')">强制峰段（放电）</button>
+      <button onclick="post('/api/ems/slot?name=flat')">强制平段（需量）</button>
+      <button onclick="post('/api/ems/slot?name=auto')">恢复真实时钟</button>
+      <button onclick="post('/api/ems/strategy?name=idle')">切 idle 只观察</button>
+      <button onclick="post('/api/ems/strategy?name=peak_valley')">切回峰谷策略</button>
+      <button onclick="post('/api/sim/fault?code=1')">注入超温故障</button>
+      <button onclick="post('/api/sim/clear')">清除故障</button>
+      <button class="danger" onclick="post('/api/sim/stuck?on=true')">设备假 ACK（测回读）</button>
+      <button onclick="post('/api/sim/stuck?on=false')">恢复真实写入</button>
+      <button class="danger" onclick="post('/api/sim/stop')">拔网线</button>
+      <button onclick="post('/api/sim/start')">插回</button>
+    </div>
+    <p class="muted" style="margin:10px 0 0">
+      谷段→SOC 上升；峰段→放电顶负荷；SOC 到 92% 策略改待机；注入超温故障→护栏拒绝下发并在审计里留 REJECTED；
+      假 ACK→回读不一致，重试 3 次后回滚待机，审计落 ROLLED_BACK。
+    </p>
+  </section>
+</main>
+
+<script>
+const chart = echarts.init(document.getElementById('chart'), null, {renderer:'canvas'});
+chart.setOption({
+  backgroundColor:'transparent',
+  grid:{left:56,right:56,top:28,bottom:30},
+  legend:{data:['实际功率','设定功率','SOC'],textStyle:{color:'#7d8aa5',fontSize:11},top:0},
+  tooltip:{trigger:'axis'},
+  xAxis:{type:'time',axisLine:{lineStyle:{color:'#2a3a5c'}},axisLabel:{color:'#7d8aa5'}},
+  yAxis:[
+    {type:'value',name:'kW',scale:true,axisLabel:{color:'#7d8aa5'},splitLine:{lineStyle:{color:'#1a2440'}}},
+    {type:'value',name:'SOC %',min:0,max:100,axisLabel:{color:'#a78bfa'},splitLine:{show:false}}
+  ],
+  series:[
+    {name:'实际功率',type:'line',smooth:true,showSymbol:false,data:[],lineStyle:{width:2,color:'#38bdf8'}},
+    {name:'设定功率',type:'line',smooth:true,showSymbol:false,data:[],lineStyle:{width:1.5,type:'dashed',color:'#22c55e'}},
+    {name:'SOC',type:'line',yAxisIndex:1,smooth:true,showSymbol:false,data:[],lineStyle:{width:2,color:'#a78bfa'}}
+  ]
+});
+
+const STATE = {0:'待机',1:'充电',2:'放电',3:'保护'};
+const Q = {VERIFIED:'VERIFIED', REJECTED:'REJECTED', SKIPPED:'SKIPPED', ROLLED_BACK:'ROLLED_BACK', FAILED:'FAILED'};
+
+function n(v, d=0){ return v==null ? '—' : Number(v).toFixed(d); }
+
+let slotSpans = [];
+async function loadTariff(){
+  try{
+    const t = await (await fetch('/api/ems/tariff')).json();
+    slotSpans = t.spans || [];
+    document.getElementById('kDemand').textContent = t.demandLimitKw;
+    renderSlotbar(null);
+  }catch(e){}
+}
+
+function renderSlotbar(activeKind){
+  const box = document.getElementById('slotbar');
+  box.innerHTML = slotSpans.map(s=>{
+    const active = s.kind===activeKind;
+    return `<div class="slot ${s.kind}" style="${active?'outline:2px solid #38bdf8;':''}">${s.from}:00-${s.to}:00<br>${s.kind} ${s.price.toFixed(2)}</div>`;
+  }).join('');
+}
+
+async function refreshStatus(){
+  try{
+    const s = await (await fetch('/api/ems/status')).json();
+    document.getElementById('cSoc').innerHTML = n(s.soc,1)+'<span class="u">%</span>';
+    document.getElementById('cSoh').innerHTML = n(s.soh,0)+'<span class="u">%</span>';
+    document.getElementById('cPcs').innerHTML = n(s.pcsP)+'<span class="u">kW</span>';
+    document.getElementById('cSet').innerHTML = n(s.setP)+'<span class="u">kW</span>';
+    document.getElementById('cGrid').innerHTML = n(s.gridP)+'<span class="u">kW</span>';
+    document.getElementById('cRev').innerHTML = n(s.revenueYuan,2)+'<span class="u">元</span>';
+
+    const conn = document.getElementById('conn');
+    conn.className = 'badge ' + (s.connected ? 'ok' : 'off');
+    conn.textContent = s.connected ? '采集正常' : '链路断开（STALE）';
+
+    const slot = document.getElementById('slotNow');
+    slot.textContent = (s.slot.forced ? '演示时段 ' : '实时时段 ') + s.slot.kind + ' ' + s.slot.price.toFixed(2) + ' 元';
+    renderSlotbar(s.slot.kind);
+
+    const d = s.lastDecision;
+    if(d){
+      document.getElementById('dAction').textContent = d.action + ' · ' + d.targetP + ' kW';
+      document.getElementById('dReason').textContent = d.reason;
+      document.getElementById('kTarget').textContent = d.targetP;
+    }
+    document.getElementById('kActual').textContent = s.pcsP;
+    document.getElementById('kCharge').textContent = n(s.chargeKwh,1);
+    document.getElementById('kDischarge').textContent = n(s.dischargeKwh,1);
+    document.getElementById('kState').textContent = STATE[s.pcsState] ?? s.pcsState;
+    document.getElementById('kFault').textContent = '0x' + (s.fault||0).toString(16);
+    const lc = s.lastControl;
+    document.getElementById('kControl').textContent =
+      `${lc.stage} · 目标 ${lc.targetP}kW / 回读 ${lc.actualP}kW · ${lc.costMs}ms · ${lc.message}`;
+    document.getElementById('updated').textContent = '更新于 ' + new Date().toLocaleTimeString();
+  }catch(e){}
+}
+
+async function refreshSeries(){
+  try{
+    const d = await (await fetch('/api/ems/series?minutes=5')).json();
+    chart.setOption({series:[
+      {data:d.map(x=>[x.ts, x.pcsP])},
+      {data:d.map(x=>[x.ts, x.setP])},
+      {data:d.map(x=>[x.ts, x.soc])}
+    ]});
+  }catch(e){}
+}
+
+async function refreshAudit(){
+  try{
+    const d = await (await fetch('/api/ems/audit?limit=12')).json();
+    const body = document.getElementById('auditBody');
+    if(!d.length){ body.innerHTML = '<tr><td colspan="6" class="muted">暂无记录</td></tr>'; return; }
+    body.innerHTML = d.map(a=>`
+      <tr>
+        <td>${new Date(a.ts).toLocaleTimeString()}</td>
+        <td>${a.source}</td>
+        <td>${a.targetP}</td>
+        <td>${a.actualP==null?'—':a.actualP}</td>
+        <td class="${a.result}">${a.result}</td>
+        <td class="muted">${(a.reason||'').slice(0,80)}${a.costMs?` · ${a.costMs}ms`:''}</td>
+      </tr>`).join('');
+  }catch(e){}
+}
+
+async function post(url){
+  try{ await fetch(url,{method:'POST'}); }catch(e){}
+  setTimeout(()=>{ refreshStatus(); refreshAudit(); }, 300);
+}
+
+loadTariff();
+refreshStatus(); refreshSeries(); refreshAudit();
+setInterval(refreshStatus, 1000);
+setInterval(refreshSeries, 1000);
+setInterval(refreshAudit, 3000);
+</script>
+</body>
+</html>
